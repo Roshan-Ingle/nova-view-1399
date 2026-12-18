@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Face & Human Vision — liv.1bit.sbs</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #14181f;
+    --border: #252c38;
+    --text: #eef2f7;
+    --muted: #8b95a7;
+    --accent: #22c55e;
+    --accent2: #3b82f6;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; width: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  .app { display: flex; flex-direction: column; height: 100dvh; width: 100%; }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--border); z-index: 10;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
+  .dot.ready { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .status { font-size: 12px; color: var(--muted); max-width: 55%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stage { position: relative; flex: 1; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  video, canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+  video.mirror, canvas.mirror { transform: scaleX(-1); }
+  .overlay-pill {
+    position: absolute; top: 10px; left: 10px; z-index: 5;
+    background: rgba(11,13,16,0.72); backdrop-filter: blur(6px);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 999px;
+    padding: 5px 10px; font-size: 12px; color: var(--text);
+  }
+  .controls {
+    background: var(--panel); border-top: 1px solid var(--border);
+    padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; z-index: 10;
+  }
+  .row { display: flex; gap: 8px; align-items: center; }
+  button {
+    flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+    background: #1c222d; color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer;
+  }
+  button.primary { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+  button.save { background: var(--accent); border-color: var(--accent); color: #052e16; font-weight: 600; }
+  button.danger { background: #2b1619; border-color: #5c2229; color: #fca5a5; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .faces-bar { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  .faces-bar::-webkit-scrollbar { display: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: #1c222d; border: 1px solid var(--border); border-radius: 999px;
+    padding: 4px 10px; font-size: 12px; white-space: nowrap;
+  }
+  .chip button { flex: none; padding: 0 2px; border: none; background: none; color: var(--muted); font-size: 13px; }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(4px);
+    display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 100%; max-width: 340px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .modal input {
+    width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 14px; outline: none;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><span id="dot" class="dot"></span><span>Face &amp; Human Vision</span></div>
+    <div id="status" class="status">Loading AI models...</div>
+  </header>
+
+  <div class="stage">
+    <video id="video" autoplay muted playsinline></video>
+    <canvas id="overlay"></canvas>
+    <div id="stats" class="overlay-pill">Faces: 0 · Humans: 0</div>
+  </div>
+
+  <div class="controls">
+    <div id="facesBar" class="faces-bar"></div>
+    <div class="row">
+      <button id="btnStart" class="primary">Start Camera</button>
+      <button id="btnFlip" disabled>Flip</button>
+      <button id="btnSave" class="save" disabled>Save Face</button>
+    </div>
+    <div class="row">
+      <button id="btnToggleHuman">Human Box: ON</button>
+      <button id="btnClear" class="danger">Clear Saved</button>
+    </div>
+  </div>
+</div>
+
+<div id="saveModal" class="modal-backdrop">
+  <div class="modal">
+    <h3>Save this face</h3>
+    <p style="font-size:12px;color:#8b95a7;">Camera mein jo face dikh raha hai uska descriptor local phone storage mein save hoga.</p>
+    <input id="faceNameInput" type="text" placeholder="Naam likhein (e.g. Roshan)" maxlength="32" />
+    <div class="row">
+      <button id="modalCancel">Cancel</button>
+      <button id="modalConfirm" class="save">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/';
+const STORAGE_KEY = 'liv_saved_faces_v1';
+
+const dotEl = document.getElementById('dot');
+const statusEl = document.getElementById('status');
+const statsEl = document.getElementById('stats');
+const video = document.getElementById('video');
+const canvas = document.getElementById('overlay');
+const ctx = canvas.getContext('2d');
+
+const btnStart = document.getElementById('btnStart');
+const btnFlip = document.getElementById('btnFlip');
+const btnSave = document.getElementById('btnSave');
+const btnToggleHuman = document.getElementById('btnToggleHuman');
+const btnClear = document.getElementById('btnClear');
+const facesBar = document.getElementById('facesBar');
+
+const saveModal = document.getElementById('saveModal');
+const faceNameInput = document.getElementById('faceNameInput');
+const modalCancel = document.getElementById('modalCancel');
+const modalConfirm = document.getElementById('modalConfirm');
+
+let faceModelsReady = false, cocoModel = null, stream = null, facingMode = 'user';
+let running = false, showHuman = true, savedFaces = [], faceMatcher = null, lastDescriptor = null, busy = false;
+
+function setStatus(text, ready = false) {
+  statusEl.textContent = text;
+  if (ready) dotEl.classList.add('ready');
+}
+
+function loadSavedFaces() {
+  try { savedFaces = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { savedFaces = []; }
+  rebuildMatcher();
+  renderChips();
+}
+
+function persistSavedFaces() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(savedFaces));
+  rebuildMatcher();
+  renderChips();
+}
+
+function rebuildMatcher() {
+  if (!savedFaces.length || !window.faceapi) { faceMatcher = null; return; }
+  const labeled = savedFaces.map(item =>
+    new faceapi.LabeledFaceDescriptors(item.name, [new Float32Array(item.descriptor)])
+  );
+  faceMatcher = new faceapi.FaceMatcher(labeled, 0.55);
+}
+
+function renderChips() {
+  facesBar.innerHTML = '';
+  if (!savedFaces.length) {
+    const empty = document.createElement('span');
+    empty.className = 'chip';
+    empty.style.color = '#8b95a7';
+    empty.textContent = 'No faces saved yet';
+    facesBar.appendChild(empty);
+    return;
+  }
+  savedFaces.forEach((f, idx) => {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.textContent = f.name + ' ';
+    const del = document.createElement('button');
+    del.textContent = '×';
+    del.onclick = () => { savedFaces.splice(idx, 1); persistSavedFaces(); };
+    chip.appendChild(del);
+    facesBar.appendChild(chip);
+  });
+}
+
+async function initModels() {
+  try {
+    setStatus('Loading face models...');
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+    ]);
+    faceModelsReady = true;
+    loadSavedFaces();
+    setStatus('Face ready · Loading human...', true);
+    btnStart.disabled = false;
+    cocoSsd.load({ base: 'lite_mobilenet_v2' }).then(m => {
+      cocoModel = m;
+      setStatus(running ? 'Live detection ON' : 'All models ready', true);
+    }).catch(() => setStatus('Face ready (human model skipped)', true));
+  } catch (err) {
+    setStatus('Model load error');
+    console.error(err);
+  }
+}
+
+async function startCamera() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    const isMirror = facingMode === 'user';
+    video.classList.toggle('mirror', isMirror);
+    canvas.classList.toggle('mirror', isMirror);
+    await video.play();
+    running = true;
+    btnStart.textContent = 'Stop';
+    btnFlip.disabled = false;
+    btnSave.disabled = false;
+    setStatus('Live detection ON', true);
+    loop();
+  } catch {
+    setStatus('Camera permission denied');
+  }
+}
+
+function stopCamera() {
+  running = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  btnStart.textContent = 'Start Camera';
+  btnFlip.disabled = true;
+  btnSave.disabled = true;
+  setStatus('Camera stopped', true);
+}
+
+function drawLabel(x, y, text, color) {
+  ctx.save();
+  ctx.font = 'bold 13px -apple-system, sans-serif';
+  const w = ctx.measureText(text).width + 12;
+  if (facingMode === 'user') {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+    x = canvas.width - x - w;
+  }
+  ctx.fillStyle = color;
+  ctx.fillRect(x, Math.max(0, y - 22), w, 20);
+  ctx.fillStyle = '#0b0d10';
+  ctx.fillText(text, x + 6, Math.max(14, y - 7));
+  ctx.restore();
+}
+
+async function loop() {
+  if (!running) return;
+  if (video.readyState >= 2 && !busy && faceModelsReady) {
+    busy = true;
+    try {
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (canvas.width !== vw || canvas.height !== vh) { canvas.width = vw; canvas.height = vh; }
+      ctx.clearRect(0, 0, vw, vh);
+
+      let humanCount = 0;
+      if (showHuman && cocoModel) {
+        const preds = await cocoModel.detect(video);
+        for (const p of preds) {
+          if (p.class === 'person' && p.score > 0.45) {
+            humanCount++;
+            const [x, y, w, h] = p.bbox;
+            ctx.strokeStyle = '#3b82f6';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 4]);
+            ctx.strokeRect(x, y, w, h);
+            ctx.setLineDash([]);
+            drawLabel(x, y, `Human ${Math.round(p.score * 100)}%`, '#3b82f6');
+          }
+        }
+      }
+
+      const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
+      const detections = await faceapi.detectAllFaces(video, opts).withFaceLandmarks().withFaceDescriptors();
+      lastDescriptor = detections.length > 0 ? detections[0].descriptor : null;
+
+      for (const det of detections) {
+        const box = det.detection.box;
+        let label = 'Unknown Face', color = '#f59e0b';
+        if (faceMatcher) {
+          const match = faceMatcher.findBestMatch(det.descriptor);
+          if (match.label !== 'unknown') {
+            label = `${match.label} (${Math.round((1 - match.distance) * 100)}%)`;
+            color = '#22c55e';
+          }
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(box.x, box.y, box.width, box.height);
+        drawLabel(box.x, box.y, label, color);
+      }
+
+      statsEl.textContent = `Faces: ${detections.length} · Humans: ${humanCount}`;
+    } catch (e) { console.error(e); } finally { busy = false; }
+  }
+  requestAnimationFrame(loop);
+}
+
+btnStart.onclick = () => running ? stopCamera() : startCamera();
+btnFlip.onclick = () => { facingMode = facingMode === 'user' ? 'environment' : 'user'; startCamera(); };
+btnToggleHuman.onclick = () => { showHuman = !showHuman; btnToggleHuman.textContent = 'Human Box: ' + (showHuman ? 'ON' : 'OFF'); };
+btnClear.onclick = () => { if (confirm('Saare saved faces delete karein?')) { savedFaces = []; persistSavedFaces(); } };
+btnSave.onclick = () => {
+  if (!lastDescriptor) return alert('Pehle camera ke saamne ek face lao.');
+  faceNameInput.value = '';
+  saveModal.classList.add('open');
+  setTimeout(() => faceNameInput.focus(), 100);
+};
+modalCancel.onclick = () => saveModal.classList.remove('open');
+modalConfirm.onclick = () => {
+  const name = faceNameInput.value.trim();
+  if (!name || !lastDescriptor) return;
+  savedFaces.push({ name, descriptor: Array.from(lastDescriptor) });
+  persistSavedFaces();
+  saveModal.classList.remove('open');
+};
+
+btnStart.disabled = true;
+loadSavedFaces();
+initModels();
+</script>
+</body>
+</html>
